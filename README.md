@@ -1,6 +1,6 @@
 # retiro-admin-web
 
-Cliente web administrativo del sistema Retiro Escolar Seguro. Este repositorio contiene únicamente la SPA; las reglas de negocio, APIs, autenticación y datos pertenecen a [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api).
+Cliente web administrativo planeado para Retiro Escolar Seguro. Este repositorio está destinado únicamente a la SPA; las reglas de negocio, APIs, autenticación y datos pertenecen a [`retiro-backend-api`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api).
 
 ## Alcance
 
@@ -10,7 +10,7 @@ Cliente web administrativo del sistema Retiro Escolar Seguro. Este repositorio c
 
 ## Estado
 
-Al revisar la rama `main` el 10 de diciembre de 2026, este repositorio solo contenía este README: la SPA todavía no estaba creada. El issue de implementación es [#1](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web/issues/1). Los pasos de desarrollo y despliegue de abajo describen el trabajo previsto, no comandos ya disponibles en este repositorio.
+La rama `main` contiene documentación de planificación, pero todavía no tiene código de la SPA. El issue de implementación es [#1](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-admin-web/issues/1). Los pasos de desarrollo y despliegue de abajo describen el trabajo previsto, no comandos ya disponibles en este repositorio.
 
 ## Preparar el proyecto local
 
@@ -71,7 +71,7 @@ Navegador ── HTTPS/WSS ──> Caddy / API Gateway
 - El monolito backend existente usa sesiones Django; el JWT RS256 corresponde a la arquitectura de microservicios. Integrar el flujo que esté realmente disponible y seguir el contrato [`JWT`](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/blob/main/contracts/jwt.md) cuando `ms-auth` esté implementado.
 - Enviar access tokens según el contrato de autenticación; no ponerlos en URLs ni registros. Para WSS, conectar solo a rutas y eventos publicados por el servicio propietario.
 - En local, apuntar al Gateway local del backend. En producción, usar exclusivamente HTTPS/WSS del ambiente desplegado; no conectar el navegador a bases de datos, Redis, RabbitMQ ni direcciones internas de microservicios.
-- `contracts/jwt.md` describe el token WSS como query string, mientras que las reglas de seguridad del cliente indican no poner tokens en URLs. No implementar WebSocket autenticado hasta que backend y clientes acuerden y documenten un mecanismo coherente.
+- El WSS transitorio de `ms-notificaciones` envía el access token en el primer mensaje JSON (`{"evento":"auth","access_token":"..."}`), nunca en la URL. El servicio responde `auth.ok` tras validarlo; cierra con `4001` si falla o vence el plazo de 5 segundos. Consultar el [contrato JWT](https://github.com/SW-SEGURO-APP-PRETIRO/retiro-backend-api/blob/main/contracts/jwt.md) y consumir únicamente rutas publicadas.
 
 ## Flujo de trabajo
 
