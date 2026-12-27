@@ -1,0 +1,146 @@
+# Revisa cada PR y cada fusión en main (WEB-4.3, #23). README.md explica cada job.
+# Faltan el lint y el despliegue con cabeceras CSP.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Un commit nuevo en la PR cancela la revisión del anterior.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  # Que las reglas de la web, como quién entra a cada portal, sigan funcionando.
+  pruebas:
+    name: pruebas
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: preparar Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      # npm ci respeta package-lock.json; --ignore-scripts evita ejecutar código de las librerías al instalar.
+      - name: instalar
+        run: npm ci --ignore-scripts
+
+      - name: npm test
+        run: npm test
+
+      # Aviso, no bloqueo: un fallo recién publicado pondría en rojo PR que no lo causaron.
+      - name: vulnerabilidades en lo instalado (aviso)
+        if: ${{ !cancelled() }}
+        run: |
+          npm audit --audit-level=high \
+            || echo "::warning::npm audit encontró vulnerabilidades altas o no pudo terminar; mira este paso."
+
+  # Que la web compile y que lo que se publicaría no lleve claves.
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: preparar Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: instalar
+        run: npm ci --ignore-scripts
+
+      - name: tipos y compilación
+        run: npm run build
+
+      # Todo lo que queda en dist/ lo puede leer cualquiera desde el navegador.
+      - name: dist/ no lleva secretos
+        run: bash .github/scripts/gitleaks.sh dir dist
+
+  # Que nadie suba claves al repositorio.
+  secretos:
+    name: secretos
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # En una PR, HEAD es la fusión de prueba; en un push pueden llegar varios commits.
+      - name: gitleaks sobre los commits nuevos
+        env:
+          RANGO: ${{ github.event_name == 'push' && format('{0}..{1}', github.event.before, github.sha) || 'HEAD^1..HEAD' }}
+        run: bash .github/scripts/gitleaks.sh git . --log-opts="$RANGO"
+
+      - name: sin archivos .env ni llaves
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)|\.(pem|key|p12|pfx)$' | grep -vE '(^|/)\.env\.example$'; then
+            echo "::error::Estos archivos no se suben: quítalos del repositorio y cambia las claves que tengan."
+            exit 1
+          fi
+
+  # Que una PR no agregue librerías con fallos graves conocidos.
+  dependencias:
+    name: dependencias
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: comparar las librerías con main
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  # Resume los demás: es el check que debe exigir la regla de main.
+  resultado:
+    name: resultado
+    if: always()
+    needs: [pruebas, build, secretos, dependencias]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # dependencias solo se puede saltar fuera de una PR.
+      - name: resumen
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          malos=$(jq -r --arg evento "$EVENTO" '
+            to_entries[]
+            | select(.value.result != "success")
+            | select((.key == "dependencias" and .value.result == "skipped" and $evento != "pull_request") | not)
+            | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          if [ -n "$malos" ]; then
+            echo "$malos"
+            echo "::error::No se puede fusionar: revisa los jobs en rojo."
+            exit 1
+          fi
+          echo "Todo en orden."
